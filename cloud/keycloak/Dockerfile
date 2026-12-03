@@ -1,4 +1,4 @@
-# Image Keycloak de demonstration ; ressources 100 % independantes de la PFA.
+# Image Keycloak de demonstration 
 FROM quay.io/keycloak/keycloak:26.8.2 AS builder
 ENV KC_DB=postgres
 RUN /opt/keycloak/bin/kc.sh build

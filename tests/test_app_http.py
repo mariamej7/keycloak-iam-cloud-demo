@@ -160,3 +160,67 @@ def test_next_parameter_rejects_external_redirects():
     assert safe_next('https://evil.example') is None
     assert safe_next('//evil.example') is None
     assert safe_next(None) is None
+
+
+# --- Vérification renforcée (step-up) ---------------------------------------------
+
+def test_step_up_admin_without_gold_is_sent_back_to_keycloak(monkeypatch):
+    from app import main as module
+    monkeypatch.setattr(module, 'ADMIN_REQUIRED_ACR', 'gold')
+    with TestClient(app) as client:
+        client.cookies.set('session_keycloak_universite', session_cookie(
+            {'username': 'admin.universite', 'roles': ['ADMIN'], 'acr': 'silver'}))
+        res = client.get('/espace/admin', follow_redirects=False)
+        assert res.status_code == 303
+        assert res.headers['location'] == '/login?next=%2Fespace%2Fadmin&acr=gold'
+        # Les autres espaces restent accessibles au niveau habituel.
+        assert client.get('/espace/professeur').status_code == 200
+
+
+def test_step_up_admin_with_gold_is_allowed(monkeypatch):
+    from app import main as module
+    monkeypatch.setattr(module, 'ADMIN_REQUIRED_ACR', 'gold')
+    with TestClient(app) as client:
+        client.cookies.set('session_keycloak_universite', session_cookie(
+            {'username': 'admin.universite', 'roles': ['ADMIN'], 'acr': 'gold'}))
+        res = client.get('/espace/admin')
+        assert res.status_code == 200
+        assert 'Vérification renforcée' in res.text
+
+
+def test_step_up_does_not_apply_to_students(monkeypatch):
+    from app import main as module
+    monkeypatch.setattr(module, 'ADMIN_REQUIRED_ACR', 'gold')
+    with TestClient(app) as client:
+        client.cookies.set('session_keycloak_universite', session_cookie({'username': 'etudiant', 'roles': ['ETUDIANT']}))
+        assert client.get('/espace/admin', follow_redirects=False).status_code == 403
+
+
+def test_login_forwards_acr_values_to_keycloak(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi.responses import RedirectResponse
+    from app import main as module
+    mock = AsyncMock(return_value=RedirectResponse('https://keycloak.example/auth', status_code=302))
+    monkeypatch.setattr(module.oauth.keycloak, 'authorize_redirect', mock)
+    with TestClient(app) as client:
+        client.get('/login?next=/espace/admin&acr=gold', follow_redirects=False)
+        assert mock.call_args.kwargs.get('acr_values') == 'gold'
+        client.get('/login?acr=evil', follow_redirects=False)
+        assert 'acr_values' not in mock.call_args.kwargs
+
+
+def test_step_up_never_loops_when_keycloak_cannot_provide_gold(monkeypatch):
+    """Si Keycloak n'est pas configuré pour le niveau gold, refus clair au lieu d'une boucle."""
+    import base64, json
+    from itsdangerous import TimestampSigner
+    from app import main as module
+    monkeypatch.setattr(module, 'ADMIN_REQUIRED_ACR', 'gold')
+    payload = json.dumps({'user': {'username': 'admin.universite', 'roles': ['ADMIN'], 'acr': '1',
+                                   'verified_at': int(time.time())},
+                          'step_up_failed': '/espace/admin'}).encode('utf8')
+    cookie = TimestampSigner('only-test-secret-not-for-production-universite').sign(base64.b64encode(payload)).decode('utf8')
+    with TestClient(app) as client:
+        client.cookies.set('session_keycloak_universite', cookie)
+        res = client.get('/espace/admin', follow_redirects=False)
+        assert res.status_code == 403
+        assert 'vérification renforcée' in res.text

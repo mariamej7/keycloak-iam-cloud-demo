@@ -23,6 +23,8 @@ travaillent à distance : le pare-feu de l'entreprise n'est plus une frontière 
 | Sessions courtes | Access token 5 min, session SSO 15 min d'inactivité, 8 h maximum | realm JSON |
 | Moindre privilège | RBAC : ETUDIANT / PROFESSEUR / ADMIN, contrôle côté serveur sur chaque route (403) | `app/security.py` |
 | MFA pour les comptes à privilèges | `admin.universite` doit enrôler un code TOTP à sa prochaine connexion (`CONFIGURE_TOTP`) | realm JSON |
+| Vérification renforcée (step-up) | La page Administration exige le niveau `gold` (mot de passe + code TOTP) ; le reste du portail se contente du mot de passe (`silver`). Le code est redemandé s'il date de plus de 5 min | `scripts/zero_trust_setup.py` + `ADMIN_REQUIRED_ACR` |
+| Arrivée et départ en une action | Groupes `Etudiants`, `Enseignants`, `Administration` portant les rôles : ajouter un nouveau salarié au groupe lui donne ses droits dans les deux applications | `scripts/zero_trust_setup.py` |
 | Protéger les identifiants | Détection de force brute : blocage temporaire après 5 échecs | realm JSON |
 | Politique de mots de passe | 12 caractères minimum, différent de l'identifiant et de l'e-mail, pas de réutilisation des 3 derniers (version locale ; à appliquer dans la console sur Render) | realm JSON local |
 | Supposer la compromission | Journal des connexions et des actions d'administration conservé 7 jours | realm JSON |
@@ -32,8 +34,21 @@ travaillent à distance : le pare-feu de l'entreprise n'est plus une frontière 
 ## 3. Appliquer les réglages au Keycloak déjà déployé
 
 Keycloak n'importe le fichier de realm **que si le realm n'existe pas encore**. Sur Render,
-le realm `universite-demo-123` existe déjà : les réglages se font dans la console
-(compte `kcadmin`), realm `universite-demo-123`.
+le realm `universite-demo-123` existe déjà.
+
+**Méthode recommandée : le script** (rejouable sans risque), depuis l'ordinateur :
+
+```bash
+pip install httpx
+python scripts/zero_trust_setup.py --url https://iam2026-keycloak-mariam-riad-ufwv.onrender.com --realm universite-demo-123
+# le mot de passe de kcadmin est demandé
+```
+
+Il applique tout ce qui suit, crée le flux de connexion à niveaux `browser-zero-trust`
+(silver = mot de passe, gold = mot de passe + TOTP) et les groupes. Puis, sur les deux services
+portails de Render : `ADMIN_REQUIRED_ACR=gold` et `REVALIDATE_SECONDS=60` pour la démonstration.
+
+**Méthode manuelle** dans la console (compte `kcadmin`, realm `universite-demo-123`) :
 
 1. **Realm settings → Sessions** : *SSO Session Idle* = 15 min, *SSO Session Max* = 8 h.
 2. **Realm settings → Tokens** : *Access Token Lifespan* = 5 min.
@@ -49,9 +64,17 @@ le realm `universite-demo-123` existe déjà : les réglages se font dans la con
 
 ## 4. Scénarios de démonstration
 
+Tous ces scénarios ont été vérifiés automatiquement sur Keycloak 26.8.2 en local
+(`scripts/demo_e2e_locale.py` : 24 vérifications).
+
 1. **MFA pour l'administrateur** : connexion avec `admin.universite` → Keycloak impose
    l'enrôlement d'une application TOTP (Google Authenticator, FreeOTP…), puis demande
    le code à chaque connexion. Les comptes étudiant et professeur ne sont pas concernés.
+1 bis. **Accès sensible** : `admin.universite` navigue avec son seul mot de passe ; dès qu'il ouvre
+   *Administration*, Keycloak redemande le code TOTP. Un attaquant qui a volé le mot de passe
+   peut entrer dans le portail mais **pas** dans l'administration.
+1 ter. **Nouveau salarié** : créer `nouveau.salarie` (mot de passe de 12 caractères minimum),
+   l'ajouter au groupe `Enseignants` : il accède aussitôt à l'espace professeur des deux portails.
 2. **Révocation centralisée** : l'étudiant est connecté aux deux portails. Dans la console,
    **Sessions → Sign out** (ou désactiver le compte). Au plus tard après `REVALIDATE_SECONDS`,
    l'ouverture d'un espace protégé renvoie vers Keycloak, qui redemande le mot de passe

@@ -44,6 +44,11 @@ SESSION_SECRET = os.getenv('SESSION_SECRET')
 # le portail redemande a Keycloak de confirmer l'identite et les roles
 # (sans mot de passe si la session SSO est toujours valide).
 REVALIDATE_SECONDS = int(os.getenv('REVALIDATE_SECONDS', '300'))
+# Zero Trust : vérification renforcée (step-up) pour les accès sensibles.
+# Valeur ACR exigée pour la page Administration ; « gold » = mot de passe + code TOTP
+# (voir scripts/zero_trust_setup.py). Vide = désactivé.
+ADMIN_REQUIRED_ACR = os.getenv('ADMIN_REQUIRED_ACR', '').strip()
+STEP_UP_LEVELS = {'gold'}
 if not SESSION_SECRET:
     # Lancer l'appli via le guide : il crée un .env dédié.
     raise RuntimeError('SESSION_SECRET manquant. Copiez .env.example vers .env et définissez un secret.')
@@ -104,7 +109,11 @@ def login_redirect(path: str) -> RedirectResponse:
     return RedirectResponse(f"/login?{urlencode({'next': path})}", status_code=303)
 
 
-def protected(request: Request, allowed_roles: set[str], title: str, text: str):
+def step_up_redirect(path: str, acr: str) -> RedirectResponse:
+    return RedirectResponse(f"/login?{urlencode({'next': path, 'acr': acr})}", status_code=303)
+
+
+def protected(request: Request, allowed_roles: set[str], title: str, text: str, required_acr: str = ''):
     user = request.session.get('user')
     if not user:
         return login_redirect(request.url.path)
@@ -117,8 +126,17 @@ def protected(request: Request, allowed_roles: set[str], title: str, text: str):
         return login_redirect(request.url.path)
     if not is_authorized(user, allowed_roles):
         return view(request, 'denied.html', title=title, status_code=403)
+    # Zero Trust : un accès sensible exige une preuve plus forte que la connexion habituelle.
+    if required_acr and user.get('acr') != required_acr:
+        if request.session.get('step_up_failed') == request.url.path:
+            # Keycloak n'a pas fourni le niveau demandé : on refuse, sans boucler.
+            return view(request, 'error.html', status_code=403,
+                        message='Cet accès exige une vérification renforcée (code à usage unique) '
+                                'que Keycloak n\'a pas pu confirmer.')
+        return step_up_redirect(request.url.path, required_acr)
     return view(request, 'section.html', title=title, body=text,
-                verified_ago=int(age), revalidate_minutes=max(1, REVALIDATE_SECONDS // 60))
+                verified_ago=int(age), revalidate_minutes=max(1, REVALIDATE_SECONDS // 60),
+                step_up=bool(required_acr))
 
 
 @app.get('/', response_class=HTMLResponse)
@@ -138,8 +156,16 @@ async def login(request: Request):
     next_path = safe_next(request.query_params.get('next'))
     if next_path:
         request.session['next'] = next_path
+    extra = {}
+    acr = request.query_params.get('acr', '')
+    if acr in STEP_UP_LEVELS:
+        # Demande à Keycloak un niveau d'authentification supérieur (paramètre OIDC acr_values).
+        request.session['step_up'] = acr
+        extra['acr_values'] = acr
+    else:
+        request.session.pop('step_up', None)
     try:
-        return await oauth.keycloak.authorize_redirect(request, f'{BASE_URL}/auth/callback')
+        return await oauth.keycloak.authorize_redirect(request, f'{BASE_URL}/auth/callback', **extra)
     except httpx.HTTPError as exc:
         logging.getLogger(__name__).warning(
             'Keycloak indisponible durant le lancement OIDC (%s)', type(exc).__name__
@@ -162,13 +188,17 @@ async def auth_callback(request: Request):
         if not claims or not claims.get('sub'):
             return view(request, 'error.html', message='Identité OIDC invalide.', status_code=401)
         next_path = safe_next(request.session.get('next')) or '/'
+        asked_acr = request.session.get('step_up')
         request.session.clear()
+        if asked_acr and claims.get('acr') != asked_acr:
+            request.session['step_up_failed'] = next_path
         request.session['user'] = {
             'sub': claims['sub'],
             'username': claims.get('preferred_username', ''),
             'name': claims.get('name') or claims.get('preferred_username', 'Utilisateur'),
             'roles': roles_from_claims(claims),
             'verified_at': int(time.time()),
+            'acr': claims.get('acr', ''),
         }
         return RedirectResponse(next_path, status_code=303)
     except OAuthError:
@@ -207,7 +237,8 @@ async def professeur(request: Request):
 @app.get('/espace/admin')
 async def admin(request: Request):
     return protected(request, {'ADMIN'}, 'Administration',
-                     'Gestion institutionnelle réservée aux administrateurs autorisés.')
+                     'Gestion institutionnelle réservée aux administrateurs autorisés.',
+                     required_acr=ADMIN_REQUIRED_ACR)
 
 
 @app.get('/espace/bibliotheque')

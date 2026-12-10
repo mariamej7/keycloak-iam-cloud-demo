@@ -77,6 +77,9 @@ explicite et continue, moindre privilège, traçabilité.
   toutes les `REVALIDATE_SECONDS` (300 s par défaut) ; un compte désactivé ou une session
   révoquée dans Keycloak perd l'accès aux deux portails.
 - **MFA** imposée au compte à privilèges `admin.universite` (enrôlement TOTP).
+- **Vérification renforcée** : la page Administration exige le code TOTP, même si l'administrateur est déjà connecté.
+- **Groupes métier** : un nouveau salarié reçoit ses droits dans les deux applications en une action.
+- **Configuration en une commande** : `python scripts/zero_trust_setup.py --url … --realm …`.
 - **Sessions et jetons courts** : access token 5 min, session SSO 15 min d'inactivité, 8 h maximum.
 - **Protection contre la force brute** et **journal** des connexions et des actions d'administration.
 

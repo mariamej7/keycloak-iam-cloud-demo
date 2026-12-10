@@ -68,6 +68,21 @@ Dans le Realm Cloud `universite-demo-123` :
 
 Voir [GUIDE_DEMONSTRATION.md](GUIDE_DEMONSTRATION.md) pour les phrases à dire à l'oral, et [docs/COMPTE_RENDU_DEMONSTRATION.md](docs/COMPTE_RENDU_DEMONSTRATION.md) pour le compte rendu.
 
+## Vers une architecture Zero Trust (PME)
+
+La démonstration applique les principes Zero Trust : aucune confiance implicite, vérification
+explicite et continue, moindre privilège, traçabilité.
+
+- **Revérification continue** : chaque portail redemande à Keycloak de confirmer l'identité
+  toutes les `REVALIDATE_SECONDS` (300 s par défaut) ; un compte désactivé ou une session
+  révoquée dans Keycloak perd l'accès aux deux portails.
+- **MFA** imposée au compte à privilèges `admin.universite` (enrôlement TOTP).
+- **Sessions et jetons courts** : access token 5 min, session SSO 15 min d'inactivité, 8 h maximum.
+- **Protection contre la force brute** et **journal** des connexions et des actions d'administration.
+
+Détails, réglages à appliquer dans la console et architecture cible pour une PME :
+[docs/ZERO_TRUST.md](docs/ZERO_TRUST.md).
+
 ## Version locale facultative
 
 L'exécution locale est indépendante du Cloud et utilise le Realm `universite`, ainsi que les mots de passe locaux historiques, **différents de `123`** :

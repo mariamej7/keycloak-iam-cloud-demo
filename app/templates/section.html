@@ -5,6 +5,7 @@
 <div class="panel-check">✓</div><h1>{{ title }}</h1><p>{{ body }}</p>
 <div class="success-line">Identité vérifiée : <strong>{{ user.name }}</strong></div>
 <div class="success-line">Rôles appliqués : <strong>{{ user.roles|join(', ') }}</strong></div>
+{% if verified_ago is defined %}<div class="success-line">Zero Trust : identité confirmée par Keycloak il y a <strong>{{ verified_ago }} s</strong> · nouvelle vérification toutes les {{ revalidate_minutes }} min</div>{% endif %}
 <a class="btn btn-main" href="/">← Retour au tableau de bord</a>
 </section>
 {% endblock %}

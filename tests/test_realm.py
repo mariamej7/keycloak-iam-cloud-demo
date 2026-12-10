@@ -27,3 +27,16 @@ def test_id_token_roles_mapper():
         mapper = client['protocolMappers'][0]
         assert mapper['config']['claim.name'] == 'roles'
         assert mapper['config']['id.token.claim'] == 'true'
+
+
+def test_zero_trust_realm_settings():
+    """Durees courtes, protection contre la force brute, journal et MFA du compte a privileges."""
+    for path in [ROOT / 'realm' / 'universite-realm.json', ROOT / 'cloud' / 'keycloak' / 'universite-realm.json']:
+        realm = json.loads(path.read_text(encoding='utf8'))
+        assert realm['accessTokenLifespan'] <= 300
+        assert realm['ssoSessionIdleTimeout'] <= 900
+        assert realm['bruteForceProtected'] is True
+        assert realm['eventsEnabled'] is True and realm['adminEventsEnabled'] is True
+        admin = next(u for u in realm['users'] if u['username'] == 'admin.universite')
+        assert 'CONFIGURE_TOTP' in admin.get('requiredActions', [])
+    assert 'length(12)' in REALM['passwordPolicy']

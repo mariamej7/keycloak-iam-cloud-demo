@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -39,6 +40,10 @@ OTHER_HOST = os.getenv('OTHER_APP_HOSTNAME', '').strip()
 OTHER_URL = f'https://{OTHER_HOST}' if OTHER_HOST else f"http://localhost:{8001 if VARIANT == 'universite' else 8000}"
 REALM = os.getenv('KEYCLOAK_REALM', 'universite')
 SESSION_SECRET = os.getenv('SESSION_SECRET')
+# Zero Trust : la confiance accordee a une session expire. Au-dela de ce delai,
+# le portail redemande a Keycloak de confirmer l'identite et les roles
+# (sans mot de passe si la session SSO est toujours valide).
+REVALIDATE_SECONDS = int(os.getenv('REVALIDATE_SECONDS', '300'))
 if not SESSION_SECRET:
     # Lancer l'appli via le guide : il crée un .env dédié.
     raise RuntimeError('SESSION_SECRET manquant. Copiez .env.example vers .env et définissez un secret.')
@@ -88,13 +93,32 @@ def view(request: Request, name: str, status_code: int = 200, **context):
     }, status_code=status_code)
 
 
+def safe_next(path: str | None) -> str | None:
+    # Uniquement un chemin local : pas de redirection ouverte vers un autre site.
+    if path and path.startswith('/') and not path.startswith('//') and '\\' not in path:
+        return path
+    return None
+
+
+def login_redirect(path: str) -> RedirectResponse:
+    return RedirectResponse(f"/login?{urlencode({'next': path})}", status_code=303)
+
+
 def protected(request: Request, allowed_roles: set[str], title: str, text: str):
     user = request.session.get('user')
     if not user:
-        return RedirectResponse('/login', status_code=303)
+        return login_redirect(request.url.path)
+    # Zero Trust : ne jamais considerer une verification comme acquise.
+    # Une session trop ancienne est oubliee et Keycloak est reinterroge : un compte
+    # desactive, une session revoquee ou un role retire prend effet ici.
+    age = time.time() - float(user.get('verified_at', 0))
+    if age > REVALIDATE_SECONDS:
+        request.session.pop('user', None)
+        return login_redirect(request.url.path)
     if not is_authorized(user, allowed_roles):
         return view(request, 'denied.html', title=title, status_code=403)
-    return view(request, 'section.html', title=title, body=text)
+    return view(request, 'section.html', title=title, body=text,
+                verified_ago=int(age), revalidate_minutes=max(1, REVALIDATE_SECONDS // 60))
 
 
 @app.get('/', response_class=HTMLResponse)
@@ -111,6 +135,9 @@ async def login(request: Request):
     # Authlib génère le state et le code_verifier PKCE, conservés en session.
     # Sur Render gratuit, Keycloak peut répondre 502 pendant son réveil.
     # Ne jamais exposer une erreur interne à l'utilisateur : proposer de réessayer.
+    next_path = safe_next(request.query_params.get('next'))
+    if next_path:
+        request.session['next'] = next_path
     try:
         return await oauth.keycloak.authorize_redirect(request, f'{BASE_URL}/auth/callback')
     except httpx.HTTPError as exc:
@@ -134,14 +161,16 @@ async def auth_callback(request: Request):
         claims = token.get('userinfo')
         if not claims or not claims.get('sub'):
             return view(request, 'error.html', message='Identité OIDC invalide.', status_code=401)
+        next_path = safe_next(request.session.get('next')) or '/'
         request.session.clear()
         request.session['user'] = {
             'sub': claims['sub'],
             'username': claims.get('preferred_username', ''),
             'name': claims.get('name') or claims.get('preferred_username', 'Utilisateur'),
             'roles': roles_from_claims(claims),
+            'verified_at': int(time.time()),
         }
-        return RedirectResponse('/', status_code=303)
+        return RedirectResponse(next_path, status_code=303)
     except OAuthError:
         return view(request, 'error.html', message='La connexion a échoué ou a été annulée.', status_code=401)
     except Exception:

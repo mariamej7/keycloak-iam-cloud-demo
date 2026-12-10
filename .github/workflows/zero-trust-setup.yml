@@ -40,6 +40,7 @@ jobs:
           if [ -z "$KC_ADMIN_PASSWORD" ]; then echo "Secret KC_ADMIN_PASSWORD manquant"; exit 1; fi
           python scripts/zero_trust_setup.py --url "${{ inputs.keycloak_url }}" --realm "${{ inputs.realm }}"
       - name: Etat des portails
+        if: always()
         run: |
           for app in campus biblio; do
             echo "== $app"; curl -s --max-time 120 "https://iam2026-$app-mariam-riad-ufwv.onrender.com/health" || true; echo

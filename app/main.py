@@ -43,11 +43,13 @@ SESSION_SECRET = os.getenv('SESSION_SECRET')
 # Zero Trust : la confiance accordee a une session expire. Au-dela de ce delai,
 # le portail redemande a Keycloak de confirmer l'identite et les roles
 # (sans mot de passe si la session SSO est toujours valide).
-REVALIDATE_SECONDS = int(os.getenv('REVALIDATE_SECONDS', '300'))
+# Sur Render (démonstration), 60 s pour que l'effet d'une révocation se voie vite ; 300 s en local.
+REVALIDATE_SECONDS = int(os.getenv('REVALIDATE_SECONDS', '60' if PUBLIC_HOST else '300'))
 # Zero Trust : vérification renforcée (step-up) pour les accès sensibles.
 # Valeur ACR exigée pour la page Administration ; « gold » = mot de passe + code TOTP
 # (voir scripts/zero_trust_setup.py). Vide = désactivé.
-ADMIN_REQUIRED_ACR = os.getenv('ADMIN_REQUIRED_ACR', '').strip()
+# Activé par défaut sur Render, où le flux à niveaux est créé par scripts/zero_trust_setup.py.
+ADMIN_REQUIRED_ACR = os.getenv('ADMIN_REQUIRED_ACR', 'gold' if PUBLIC_HOST else '').strip()
 STEP_UP_LEVELS = {'gold'}
 if not SESSION_SECRET:
     # Lancer l'appli via le guide : il crée un .env dédié.
@@ -249,4 +251,5 @@ async def bibliotheque(request: Request):
 
 @app.get('/health')
 async def health():
-    return {'status': 'ok', 'application': CONFIG['name'], 'provider': 'Keycloak'}
+    return {'status': 'ok', 'application': CONFIG['name'], 'provider': 'Keycloak',
+            'zero_trust': {'revalidate_seconds': REVALIDATE_SECONDS, 'admin_required_acr': ADMIN_REQUIRED_ACR or None}}

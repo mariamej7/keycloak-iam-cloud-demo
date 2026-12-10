@@ -1,0 +1,46 @@
+# Applique la configuration Zero Trust au Keycloak deploye sur Render, puis verifie les portails.
+# Prerequis : secret de depot KC_ADMIN_PASSWORD (mot de passe du compte kcadmin).
+# Lancement : onglet Actions > "Configuration Zero Trust (Keycloak Render)" > Run workflow.
+name: Configuration Zero Trust (Keycloak Render)
+
+on:
+  workflow_dispatch:
+    inputs:
+      keycloak_url:
+        description: URL publique de Keycloak
+        default: https://iam2026-keycloak-mariam-riad-ufwv.onrender.com
+      realm:
+        description: Realm a configurer
+        default: universite-demo-123
+
+permissions:
+  contents: read
+
+jobs:
+  configurer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx
+      - name: Reveiller Keycloak (offre gratuite Render)
+        run: |
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "${{ inputs.keycloak_url }}/realms/${{ inputs.realm }}/.well-known/openid-configuration" || true)
+            echo "Tentative $i : HTTP $code"; [ "$code" = "200" ] && exit 0; sleep 15
+          done
+          echo "Keycloak ne repond pas"; exit 1
+      - name: Appliquer les reglages Zero Trust
+        env:
+          KC_ADMIN_PASSWORD: ${{ secrets.KC_ADMIN_PASSWORD }}
+        run: |
+          if [ -z "$KC_ADMIN_PASSWORD" ]; then echo "Secret KC_ADMIN_PASSWORD manquant"; exit 1; fi
+          python scripts/zero_trust_setup.py --url "${{ inputs.keycloak_url }}" --realm "${{ inputs.realm }}"
+      - name: Etat des portails
+        run: |
+          for app in campus biblio; do
+            echo "== $app"; curl -s --max-time 120 "https://iam2026-$app-mariam-riad-ufwv.onrender.com/health" || true; echo
+          done

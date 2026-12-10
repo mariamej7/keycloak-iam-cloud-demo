@@ -68,6 +68,10 @@ services:
         value: universite
       - key: SESSION_SECRET
         generateValue: true
+      - key: REVALIDATE_SECONDS
+        value: "300"
+      - key: ADMIN_REQUIRED_ACR
+        value: gold
       - key: KEYCLOAK_REALM
         value: universite-demo-123
       - key: KEYCLOAK_EXTERNAL_HOSTNAME
@@ -91,6 +95,10 @@ services:
         value: universite-demo-123
       - key: SESSION_SECRET
         generateValue: true
+      - key: REVALIDATE_SECONDS
+        value: "300"
+      - key: ADMIN_REQUIRED_ACR
+        value: gold
       - key: KEYCLOAK_EXTERNAL_HOSTNAME
         value: iam2026-keycloak-mariam-riad-ufwv.onrender.com
       - key: OTHER_APP_HOSTNAME
